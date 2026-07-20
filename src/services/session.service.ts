@@ -28,6 +28,10 @@ export async function createSession(input: {
   projectId: string;
   issueId: number;
   rsaPublicKeyPem: string;
+  workBudgetUsdc?: number;
+  tokenRateUsdcPer1k?: number;
+  tokenBudgetUsdc?: number;
+  allowEmptyLogs?: boolean;
 }): Promise<SessionDocument> {
   const now = Timestamp.now();
   const doc: SessionDocument = {
@@ -38,6 +42,16 @@ export async function createSession(input: {
     rsaPublicKeyPem: input.rsaPublicKeyPem,
     status: 'active',
     accumulatedTokens: 0,
+    ...(typeof input.workBudgetUsdc === 'number'
+      ? { workBudgetUsdc: input.workBudgetUsdc }
+      : {}),
+    ...(typeof input.tokenRateUsdcPer1k === 'number'
+      ? { tokenRateUsdcPer1k: input.tokenRateUsdcPer1k }
+      : {}),
+    ...(typeof input.tokenBudgetUsdc === 'number'
+      ? { tokenBudgetUsdc: input.tokenBudgetUsdc }
+      : {}),
+    ...(input.allowEmptyLogs ? { allowEmptyLogs: true } : {}),
     createdAt: now,
     updatedAt: now,
   };
@@ -107,6 +121,14 @@ export async function purgeEncryptedLogs(sessionId: string): Promise<void> {
   const batch = firestore.batch();
   snap.docs.forEach((doc) => batch.delete(doc.ref));
   await batch.commit();
+}
+
+/** Mark that ciphertext + private key are gone (employer-blind audit). */
+export async function markPromptsPurged(sessionId: string): Promise<void> {
+  await sessionRef(sessionId).update({
+    promptsPurgedAt: Timestamp.now(),
+    updatedAt: FieldValue.serverTimestamp(),
+  });
 }
 
 export async function updateSessionStatus(

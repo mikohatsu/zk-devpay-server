@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { asyncHandler, AppError } from '../middleware/errorHandler';
 import { employerAuth } from '../middleware/employerAuth';
+import { internalAuth } from '../middleware/internalAuth';
 import { appendEncryptedLog, getSession } from '../services/session.service';
 import {
   registerSession,
@@ -14,6 +15,10 @@ const registerSchema = z.object({
   developerWallet: z.string().min(32),
   projectId: z.string().min(1),
   issueId: z.number().int().positive(),
+  workBudgetUsdc: z.number().nonnegative().optional(),
+  tokenRateUsdcPer1k: z.number().nonnegative().optional(),
+  tokenBudgetUsdc: z.number().nonnegative().optional(),
+  allowEmptyLogs: z.boolean().optional(),
 });
 
 const logSchema = z.object({
@@ -40,6 +45,7 @@ export const sessionRouter = Router();
 
 sessionRouter.post(
   '/register',
+  internalAuth,
   asyncHandler(async (req, res) => {
     const body = registerSchema.parse(req.body);
     const result = await registerSession(body);
@@ -81,6 +87,7 @@ sessionRouter.post(
 
 sessionRouter.post(
   '/settle',
+  internalAuth,
   asyncHandler(async (req, res) => {
     const body = settleSchema.parse(req.body);
     const result = await settleSession(body.sessionId);
@@ -117,6 +124,8 @@ sessionRouter.get(
       auditResult: session.auditResult,
       transactionHash: session.transactionHash,
       reason: session.reviewReason,
+      // Employer-blind: never include prompts/ciphertext; only purge flag.
+      promptsPurged: Boolean(session.promptsPurgedAt),
     });
   })
 );

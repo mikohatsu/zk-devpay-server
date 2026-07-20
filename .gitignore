@@ -5,3 +5,8 @@ dist/
 *.log
 .DS_Store
 .local-secrets/
+web/backend/web-uploads/
+web/backend/dist/
+web/frontend/dist/
+web/frontend/tsconfig.tsbuildinfo
+*.tsbuildinfo

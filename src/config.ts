@@ -79,6 +79,10 @@ export const config = {
     jobTimeoutMinutes: optionalNumber('TEE_JOB_TIMEOUT_MINUTES', 15),
   },
 
+  // Optional shared secret for the web BFF -> core path (register/settle).
+  // Empty = guard disabled (standalone PoC / local development).
+  internalApiKey: process.env.INTERNAL_API_KEY ?? '',
+
   githubToken: process.env.GITHUB_TOKEN ?? '',
   githubRepo: process.env.GITHUB_REPO ?? '',
   solanaRpcUrl: optionalEnv('SOLANA_RPC_URL', 'https://api.devnet.solana.com'),

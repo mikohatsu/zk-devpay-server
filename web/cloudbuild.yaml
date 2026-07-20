@@ -1,0 +1,46 @@
+# Cloud Build — web BFF (+ embedded React SPA)
+
+# Build order: frontend dist → copy into backend image context → Docker build → Cloud Run.
+
+substitutions:
+  _REGION: asia-northeast3
+  _ARTIFACT_REPO: zk-devpay
+  _SERVICE_NAME: zk-devpay-web
+  _CORE_API_URL: https://zk-devpay-server-REPLACE.run.app
+
+steps:
+  - name: node:20
+    dir: web/frontend
+    entrypoint: bash
+    args:
+      - -c
+      - npm ci && npm run build && mkdir -p ../backend/frontend-dist && cp -r dist/* ../backend/frontend-dist/
+
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -t
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_ARTIFACT_REPO}/${_SERVICE_NAME}:$SHORT_SHA
+      - -f
+      - web/backend/Dockerfile
+      - web/backend
+
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - push
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_ARTIFACT_REPO}/${_SERVICE_NAME}:$SHORT_SHA
+
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE_NAME}
+      - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_ARTIFACT_REPO}/${_SERVICE_NAME}:$SHORT_SHA
+      - --region=${_REGION}
+      - --platform=managed
+      - --allow-unauthenticated
+      - --set-env-vars=CORE_API_URL=${_CORE_API_URL},FRONTEND_DIST=./frontend-dist,PAYMENTS_MOCK=false,NODE_ENV=production
+
+images:
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_ARTIFACT_REPO}/${_SERVICE_NAME}:$SHORT_SHA

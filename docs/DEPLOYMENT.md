@@ -129,3 +129,56 @@ TEE_ZONE=asia-northeast3-a
   than N minutes and reverts their sessions to `active`.
 - Use `TEE_CONFIDENTIAL_SPACE_IMAGE=projects/confidential-space-images/global/images/family/confidential-space-debug`
   during bring-up (SSH + serial logs), and the production family for real runs.
+
+---
+
+## Web platform (BFF + React SPA)
+
+The marketplace UI lives under `web/` (see [WEB_PLATFORM_DESIGN.md](WEB_PLATFORM_DESIGN.md)
+and [web/README.md](../web/README.md)).
+
+### Local
+
+```bash
+# Terminal 1 — Firestore emulator (Java 21+)
+powershell -ExecutionPolicy Bypass -File scripts/start-emulator.ps1
+
+# Terminal 2 — core API :8080
+npm run dev
+
+# Terminal 3 — web BFF :8081
+cd web/backend && cp .env.example .env && npm install && npm run dev
+
+# Terminal 4 — React SPA :5173
+cd web/frontend && npm install && npm run dev
+```
+
+Smoke: `node scripts/web-e2e.mjs`
+
+### Cloud Run (production sketch)
+
+1. **Build frontend** into a static dist the BFF can serve:
+
+```bash
+cd web/frontend && npm ci && npm run build
+```
+
+2. **Deploy BFF** (Cloud Run) with:
+   - `CORE_API_URL` = core Cloud Run URL
+   - `INTERNAL_API_KEY` matching the core service
+   - `JWT_SECRET`, `EMPLOYER_API_KEY`
+   - `REDIS_URL` = Memorystore Redis private IP (`redis://10.x.x.x:6379`)
+   - `PAYMENTS_MOCK=false`, `ESCROW_WALLET_ADDRESS=...`
+   - `FRONTEND_DIST=./frontend-dist` (copy `web/frontend/dist` into the image)
+   - VPC connector to reach Memorystore
+
+3. **Memorystore Redis** (Basic tier is enough for PoC usage heartbeats):
+
+```bash
+gcloud redis instances create zk-devpay-usage \
+  --size=1 --region=asia-northeast3 --redis-version=redis_7_0
+```
+
+4. Core Cloud Run: set `INTERNAL_API_KEY` so only the BFF can call
+   `register` / `settle`. Keep `/api/session/log` open for the desktop client
+   (E2EE ciphertext only).

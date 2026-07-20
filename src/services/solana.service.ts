@@ -17,7 +17,10 @@ import { errorFields, logger, maskWallet } from '../utils/logger';
 
 const USDC_DECIMALS = 6;
 
-export async function transferUsdcToDeveloper(developerWallet: string): Promise<string> {
+export async function transferUsdcToDeveloper(
+  developerWallet: string,
+  amountUsdc?: number
+): Promise<string> {
   assertSolanaConfig();
 
   const connection = new Connection(config.solanaRpcUrl, 'confirmed');
@@ -30,7 +33,11 @@ export async function transferUsdcToDeveloper(developerWallet: string): Promise<
   const employerAta = getAssociatedTokenAddressSync(mint, employerKeypair.publicKey);
   const developerAta = getAssociatedTokenAddressSync(mint, developerPubkey);
 
-  const amount = BigInt(Math.round(config.settlementUsdcAmount * 10 ** USDC_DECIMALS));
+  const payAmount =
+    typeof amountUsdc === 'number' && amountUsdc > 0
+      ? amountUsdc
+      : config.settlementUsdcAmount;
+  const amount = BigInt(Math.round(payAmount * 10 ** USDC_DECIMALS));
 
   const transaction = new Transaction();
 
@@ -56,7 +63,7 @@ export async function transferUsdcToDeveloper(developerWallet: string): Promise<
   // Audit log BEFORE money moves so a crash mid-transfer is still traceable.
   logger.info('payout.started', {
     recipient: maskWallet(developerWallet),
-    amountUsdc: config.settlementUsdcAmount,
+    amountUsdc: payAmount,
     createdAta,
   });
 
@@ -70,7 +77,7 @@ export async function transferUsdcToDeveloper(developerWallet: string): Promise<
     // later Firestore write succeeding.
     logger.info('payout.confirmed', {
       recipient: maskWallet(developerWallet),
-      amountUsdc: config.settlementUsdcAmount,
+      amountUsdc: payAmount,
       signature,
     });
 
@@ -78,7 +85,7 @@ export async function transferUsdcToDeveloper(developerWallet: string): Promise<
   } catch (error) {
     logger.error('payout.failed', {
       recipient: maskWallet(developerWallet),
-      amountUsdc: config.settlementUsdcAmount,
+      amountUsdc: payAmount,
       ...errorFields(error),
     });
     throw error;

@@ -12,6 +12,8 @@ This repository contains Module 2 (Verification and Settlement Cloud) of the zk-
 |------------|------|
 | **zk-devpay-server** (this repo) | Session management, encryption, GitHub diff fetch, settlement orchestration, Slack alerts |
 | **[zk-devpay-verifier](../zk-devpay-verifier)** | Gemini AI alignment scoring — Cloud Run service (V1) or one-shot TEE workload (V2) |
+| **[zk-devpay-client](../zk-devpay-client)** | Local PyQt encryption bridge (LiteLLM :4000) |
+| **web/** (this repo) | Marketplace React SPA + BFF — see [web/README.md](web/README.md) |
 
 ---
 

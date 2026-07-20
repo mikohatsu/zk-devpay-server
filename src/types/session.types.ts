@@ -21,6 +21,14 @@ export interface SessionDocument {
   rsaPublicKeyPem: string;
   status: SessionStatus;
   accumulatedTokens: number;
+  /** Dual billing — copied from the marketplace job at register. */
+  workBudgetUsdc?: number;
+  tokenRateUsdcPer1k?: number;
+  tokenBudgetUsdc?: number;
+  /** Allow settle with zero encrypted logs (work-only / metering off). */
+  allowEmptyLogs?: boolean;
+  /** Ciphertext purged after verification. */
+  promptsPurgedAt?: Timestamp;
   verificationScore?: number;
   auditResult?: 'clean' | 'anomaly_detected';
   transactionHash?: string;
@@ -46,6 +54,10 @@ export interface RegisterSessionRequest {
   developerWallet: string;
   projectId: string;
   issueId: number;
+  workBudgetUsdc?: number;
+  tokenRateUsdcPer1k?: number;
+  tokenBudgetUsdc?: number;
+  allowEmptyLogs?: boolean;
 }
 
 export interface LogSessionRequest {

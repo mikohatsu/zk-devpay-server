@@ -1,0 +1,30 @@
+@import "tailwindcss";
+
+/* Catppuccin Mocha palette — matches the zk-devpay-client desktop app. */
+@theme {
+  --color-base: #1e1e2e;
+  --color-surface: #252434;
+  --color-surface2: #2f2e41;
+  --color-overlay: #414052;
+  --color-text: #cdd6f4;
+  --color-subtle: #a6adc8;
+  --color-muted: #7f849c;
+  --color-accent: #ca9ee6;
+  --color-green: #a6e3a1;
+  --color-blue: #89b4fa;
+  --color-red: #f38ba8;
+  --color-yellow: #f9e2af;
+  --color-crust: #11111b;
+  --font-sans: "Sora", "Segoe UI", sans-serif;
+}
+
+html {
+  background-color: var(--color-base);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}

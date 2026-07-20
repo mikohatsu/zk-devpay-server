@@ -13,7 +13,7 @@ import { AppError } from '../middleware/errorHandler';
 import { assertSettleConfig, config } from '../config';
 import { decryptPromptLogs } from './crypto.service';
 import { fetchIssueContext } from './github.service';
-import { getSessionPrivateKey } from './secretManager.service';
+import { getSessionPrivateKey, deleteSessionPrivateKey } from './secretManager.service';
 import {
   getSession,
   listEncryptedLogs,
@@ -30,6 +30,7 @@ import {
   VerificationResult,
 } from '../types/session.types';
 import { errorFields, logger, maskWallet } from '../utils/logger';
+import { computeSessionPayoutUsdc } from '../utils/billing';
 
 export function generateSessionId(): string {
   return `sess_${randomBytes(8).toString('hex')}`;
@@ -64,7 +65,7 @@ export async function settleSession(sessionId: string): Promise<SettleResponse> 
 
   try {
     const encryptedLogs = await listEncryptedLogs(sessionId);
-    if (encryptedLogs.length === 0) {
+    if (encryptedLogs.length === 0 && !session.allowEmptyLogs) {
       throw new AppError(400, 'No encrypted logs found for session');
     }
     logger.info('settle.logs_loaded', { sessionId, logCount: encryptedLogs.length });
@@ -108,9 +109,13 @@ export async function settleSession(sessionId: string): Promise<SettleResponse> 
     // ------------------------------------------------------------------
     // V1 (http) branch: decrypt in server memory, call the Cloud Run
     // verifier synchronously, then finalize inline.
+    // Work-only / metering-off sessions may have zero prompts.
     // ------------------------------------------------------------------
-    const privateKeyPem = await getSessionPrivateKey(sessionId);
-    const decryptedPrompts = decryptPromptLogs(privateKeyPem, encryptedPrompts);
+    let decryptedPrompts: string[] = [];
+    if (encryptedPrompts.length > 0) {
+      const privateKeyPem = await getSessionPrivateKey(sessionId);
+      decryptedPrompts = decryptPromptLogs(privateKeyPem, encryptedPrompts);
+    }
     // Counts only — never log decrypted content.
     logger.info('settle.decrypted', { sessionId, promptCount: decryptedPrompts.length });
 
@@ -155,12 +160,31 @@ export async function finalizeVerification(
   const { sessionId } = session;
 
   // Privacy guarantee: encrypted logs are purged the moment verification
-  // resolves, regardless of pass/fail.
+  // resolves, regardless of pass/fail. Employers never receive prompts.
   await purgeEncryptedLogs(sessionId);
+  try {
+    await deleteSessionPrivateKey(sessionId);
+  } catch (error) {
+    logger.warn('settle.private_key_delete_failed', { sessionId, ...errorFields(error) });
+  }
+  try {
+    const { markPromptsPurged } = await import('./session.service');
+    await markPromptsPurged(sessionId);
+  } catch (error) {
+    logger.warn('settle.prompts_purged_mark_failed', { sessionId, ...errorFields(error) });
+  }
   logger.info('settle.logs_purged', { sessionId });
 
+  const payoutUsdc = computeSessionPayoutUsdc({
+    workBudgetUsdc: session.workBudgetUsdc,
+    tokenRateUsdcPer1k: session.tokenRateUsdcPer1k,
+    tokenBudgetUsdc: session.tokenBudgetUsdc,
+    accumulatedTokens: session.accumulatedTokens,
+    fallbackUsdc: config.settlementUsdcAmount,
+  });
+
   if (shouldAutoSettle(verification)) {
-    const transactionHash = await transferUsdcToDeveloper(session.developerWallet);
+    const transactionHash = await transferUsdcToDeveloper(session.developerWallet, payoutUsdc);
 
     try {
       await updateSessionStatus(sessionId, 'settled', {
@@ -255,7 +279,16 @@ export async function reviewSession(
     };
   }
 
-  const transactionHash = await transferUsdcToDeveloper(session.developerWallet);
+  const transactionHash = await transferUsdcToDeveloper(
+    session.developerWallet,
+    computeSessionPayoutUsdc({
+      workBudgetUsdc: session.workBudgetUsdc,
+      tokenRateUsdcPer1k: session.tokenRateUsdcPer1k,
+      tokenBudgetUsdc: session.tokenBudgetUsdc,
+      accumulatedTokens: session.accumulatedTokens,
+      fallbackUsdc: config.settlementUsdcAmount,
+    })
+  );
 
   try {
     await updateSessionStatus(sessionId, 'settled', { transactionHash });
@@ -283,6 +316,10 @@ export async function registerSession(input: {
   developerWallet: string;
   projectId: string;
   issueId: number;
+  workBudgetUsdc?: number;
+  tokenRateUsdcPer1k?: number;
+  tokenBudgetUsdc?: number;
+  allowEmptyLogs?: boolean;
 }): Promise<{ sessionId: string; rsaPublicKey: string; status: SessionDocument['status'] }> {
   const { createSession } = await import('./session.service');
   const { storeSessionPrivateKey } = await import('./secretManager.service');
@@ -297,6 +334,10 @@ export async function registerSession(input: {
     projectId: input.projectId,
     issueId: input.issueId,
     rsaPublicKeyPem: keyPair.publicKeyPem,
+    workBudgetUsdc: input.workBudgetUsdc,
+    tokenRateUsdcPer1k: input.tokenRateUsdcPer1k,
+    tokenBudgetUsdc: input.tokenBudgetUsdc,
+    allowEmptyLogs: input.allowEmptyLogs,
   });
 
   logger.info('session.registered', {
@@ -304,6 +345,7 @@ export async function registerSession(input: {
     projectId: input.projectId,
     issueId: input.issueId,
     developerWallet: maskWallet(input.developerWallet),
+    allowEmptyLogs: Boolean(input.allowEmptyLogs),
   });
 
   return {
