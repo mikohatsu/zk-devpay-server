@@ -253,6 +253,8 @@ export async function startJob(
     const projectId = input?.githubRepo || job.githubRepo || `pending/${jobId.slice(0, 12)}`;
     const issueId = input?.issueId ?? job.issueId ?? 1;
     const budgets = normalizeJobBudgets(job);
+    // Mirror job commercial terms onto the core session. allowEmptyLogs is
+    // the inverse of requireMetering: work-only jobs may settle with 0 logs.
     const core = await coreRegisterSession({
       developerWallet: developer.walletAddress,
       projectId,

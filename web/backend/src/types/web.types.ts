@@ -2,6 +2,12 @@ import { Timestamp } from '@google-cloud/firestore';
 
 export type UserRole = 'developer' | 'employer';
 
+/**
+ * Developer preference for local AI metering (stored on web_users, not a secret).
+ * off   — status sync only; work-budget payout
+ * basic — OpenAI-compatible localhost gateway
+ * deep  — optional MITM (experimental; breaks Cursor Agent)
+ */
 export type MeteringMode = 'off' | 'basic' | 'deep';
 
 export interface WebUserDocument {

@@ -91,7 +91,16 @@ export const config = {
     '4zMMC9srt5Ri5X14GAgXhaHii3GnPEPWNFL8DVw6H9'
   ),
   settlementUsdcAmount: optionalNumber('SETTLEMENT_USDC_AMOUNT', 0.01),
+  // Secret Manager id for the custodial Solana keypair that pays developers.
+  // NOT an employer's personal wallet seed — platform escrow/payout key material.
   employerWalletSecret: optionalEnv('EMPLOYER_WALLET_SECRET', 'employer-wallet-keypair'),
+  /**
+   * EMPLOYER_API_KEY — PoC service shared secret for POST /api/session/review.
+   *
+   * NOT employer PII, NOT a per-user password, NOT a Solana key.
+   * The web BFF authenticates humans with JWT, then calls core with this header
+   * (`x-employer-api-key`). Rename candidate: INTERNAL_REVIEW_KEY.
+   */
   employerApiKey: process.env.EMPLOYER_API_KEY ?? '',
   slackBotToken: process.env.SLACK_BOT_TOKEN ?? '',
   slackChannelId: process.env.SLACK_CHANNEL_ID ?? '',
@@ -141,6 +150,7 @@ export function assertSolanaConfig(): void {
 }
 
 export function assertEmployerAuthConfig(): void {
+  // Guards the poorly named EMPLOYER_API_KEY (service secret — see config comment).
   if (!config.employerApiKey) {
     throw new Error('EMPLOYER_API_KEY is required for review endpoint');
   }

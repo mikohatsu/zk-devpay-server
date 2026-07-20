@@ -92,6 +92,10 @@ export interface CoreReviewResponse {
   transactionHash?: string;
 }
 
+/**
+ * Manual approve/reject after AI escalate. Attaches EMPLOYER_API_KEY as
+ * `x-employer-api-key` — a BFF→core service secret, not a human password.
+ */
 export function coreReviewSession(
   sessionId: string,
   action: 'approve' | 'reject'

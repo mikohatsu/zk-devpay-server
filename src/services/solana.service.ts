@@ -17,6 +17,13 @@ import { errorFields, logger, maskWallet } from '../utils/logger';
 
 const USDC_DECIMALS = 6;
 
+/**
+ * Pay the developer from the platform custodial wallet.
+ *
+ * Naming trap: `employerWalletSecret` / EMPLOYER_WALLET_SECRET is the
+ * **platform escrow keypair** in Secret Manager — not an employer's personal
+ * seed. `amountUsdc` defaults to SETTLEMENT_USDC_AMOUNT when omitted (legacy).
+ */
 export async function transferUsdcToDeveloper(
   developerWallet: string,
   amountUsdc?: number

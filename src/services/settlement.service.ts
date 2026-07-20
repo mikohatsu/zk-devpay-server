@@ -152,6 +152,9 @@ export async function settleSession(sessionId: string): Promise<SettleResponse> 
  * Shared settlement tail for BOTH verifier modes.
  * V1 calls this inline from settleSession; V2 calls it from the
  * /api/internal/jobs/:jobId/result callback once the TEE reports back.
+ *
+ * Privacy: always purge encrypted logs + delete session private key before
+ * paying or escalating — employers only ever see score / tokens / tx.
  */
 export async function finalizeVerification(
   session: SessionDocument,
@@ -176,6 +179,8 @@ export async function finalizeVerification(
   logger.info('settle.logs_purged', { sessionId });
 
   const payoutUsdc = computeSessionPayoutUsdc({
+    // Dual billing: work always; token side clipped to tokenBudgetUsdc.
+    // fallbackUsdc used only when session has no workBudgetUsdc (legacy).
     workBudgetUsdc: session.workBudgetUsdc,
     tokenRateUsdcPer1k: session.tokenRateUsdcPer1k,
     tokenBudgetUsdc: session.tokenBudgetUsdc,

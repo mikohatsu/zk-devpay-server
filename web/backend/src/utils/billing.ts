@@ -1,4 +1,13 @@
-// Dual billing: work budget always; token component only when rate > 0 and tokens > 0.
+/**
+ * Dual billing helpers for marketplace jobs.
+ *
+ * workBudgetUsdc  — always payable for the deliverable (metering optional).
+ * tokenRateUsdcPer1k — USDC charged per 1_000 AI tokens when metering is on.
+ * tokenBudgetUsdc — max USDC locked for the token side at escrow time.
+ * budgetUsdc      — escrow total (= work + token budgets); legacy single field.
+ *
+ * None of these are user secrets; they are job commercial terms.
+ */
 import { JobDocument } from '../types/web.types';
 
 export function escrowTotalUsdc(job: {
@@ -8,7 +17,7 @@ export function escrowTotalUsdc(job: {
   return roundUsdc(job.workBudgetUsdc + job.tokenBudgetUsdc);
 }
 
-/** Normalize legacy jobs that only have budgetUsdc. */
+/** Fill missing dual-budget fields for jobs created before the split. */
 export function normalizeJobBudgets(job: JobDocument): {
   workBudgetUsdc: number;
   tokenRateUsdcPer1k: number;
@@ -29,6 +38,10 @@ export function normalizeJobBudgets(job: JobDocument): {
   };
 }
 
+/**
+ * Developer payout bookkeeping amount after verification.
+ * Uses live/accumulated tokens; clipped to escrow (work + token budgets).
+ */
 export function computePayoutUsdc(
   job: JobDocument,
   accumulatedTokens: number

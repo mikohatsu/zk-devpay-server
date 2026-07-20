@@ -18,16 +18,25 @@ export interface SessionDocument {
   developerWallet: string;
   projectId: string;
   issueId: number;
+  /** Public half of the per-session RSA key; client uses it for hybrid E2EE. */
   rsaPublicKeyPem: string;
   status: SessionStatus;
+  /** Sum of tokenCount.totalTokens from encrypted log appends (authoritative). */
   accumulatedTokens: number;
-  /** Dual billing — copied from the marketplace job at register. */
+  /**
+   * Dual billing — copied from the marketplace job at register.
+   * workBudgetUsdc: pay for deliverable even with zero AI logs.
+   * tokenRateUsdcPer1k / tokenBudgetUsdc: optional metered AI component + escrow cap.
+   */
   workBudgetUsdc?: number;
   tokenRateUsdcPer1k?: number;
   tokenBudgetUsdc?: number;
-  /** Allow settle with zero encrypted logs (work-only / metering off). */
+  /**
+   * When true, settle may proceed with zero encrypted logs (metering off /
+   * work-only jobs). When false/omit, settle requires at least one log.
+   */
   allowEmptyLogs?: boolean;
-  /** Ciphertext purged after verification. */
+  /** Set after ciphertext + private key are deleted post-verification. */
   promptsPurgedAt?: Timestamp;
   verificationScore?: number;
   auditResult?: 'clean' | 'anomaly_detected';
@@ -37,6 +46,7 @@ export interface SessionDocument {
   updatedAt: Timestamp;
 }
 
+/** Ciphertext blob only — employers never receive this via public APIs. */
 export interface EncryptedLogDocument {
   encryptedPrompt: string;
   tokenCount: TokenCount;

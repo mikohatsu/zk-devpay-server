@@ -300,6 +300,11 @@ EMPLOYER_API_KEY=local-dev-key
 # Optional for real settle: GITHUB_TOKEN, Solana wallet secret, Slack
 ```
 
+> **Naming note:** `EMPLOYER_API_KEY` is a **service shared secret** for core
+> `POST /api/session/review` (header `x-employer-api-key`). It is **not**
+> employer personal data. Humans log into the web BFF with email/password JWT;
+> only the BFF (or ops) should hold this env var.
+
 ```bash
 npm install
 npm run dev

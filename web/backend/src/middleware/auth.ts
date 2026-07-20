@@ -5,11 +5,14 @@ import { UserRole } from '../types/web.types';
 
 declare module 'express-serve-static-core' {
   interface Request {
+    /** Human browser session — set by requireAuth (JWT access token). */
     auth?: { userId: string; role: UserRole };
+    /** Linked desktop client — set by requireDeviceToken (x-device-token). */
     deviceUserId?: string;
   }
 }
 
+/** Browser SPA auth: Authorization Bearer access JWT (~15 min). */
 export function requireAuth(req: Request, _res: Response, next: NextFunction): void {
   const header = req.headers.authorization ?? '';
   if (!header.startsWith('Bearer ')) {
@@ -35,7 +38,10 @@ export function requireRole(role: UserRole) {
   };
 }
 
-/** Auth for the local zk-devpay-client (x-device-token header). */
+/**
+ * Desktop client auth: opaque device token in `x-device-token`.
+ * Issued by exchanging a My Page 6-digit code; only the hash is stored.
+ */
 export const requireDeviceToken = asyncHandler(async (req, _res, next) => {
   const token = req.headers['x-device-token'];
   if (typeof token !== 'string' || !token) {

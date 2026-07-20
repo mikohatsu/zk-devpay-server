@@ -104,9 +104,11 @@ clientRouter.get(
 
 const meteringSchema = z.object({
   meteringMode: z.enum(['off', 'basic', 'deep']),
+  /** Required the first time mode becomes deep (local CA / MITM consent). */
   deepMeteringConsent: z.boolean().optional(),
 });
 
+/** Sync metering preference from the desktop client → web_users. */
 clientRouter.patch(
   '/metering',
   requireDeviceToken,
@@ -142,6 +144,11 @@ clientRouter.patch(
   })
 );
 
+/**
+ * Live token heartbeat (~30s). Volatile (Redis/memory); authoritative count
+ * is still core session.accumulatedTokens at settle. Rejected when metering
+ * is off — work-only jobs use assignment status, not usage posts.
+ */
 clientRouter.post(
   '/usage',
   requireDeviceToken,

@@ -1,3 +1,10 @@
+/**
+ * Hybrid E2EE for prompt logs (client ↔ core).
+ *
+ * Wire format (base64): RSA-OAEP(aesKey) || iv(12) || authTag(16) || ciphertext
+ * Must stay in sync with zk-devpay-client encrypt_payload() and verifier crypto.
+ * Private key lives in Secret Manager / TEE only; purged after verification.
+ */
 import { createCipheriv, createDecipheriv, generateKeyPairSync, privateDecrypt, publicEncrypt, randomBytes, constants } from 'crypto';
 
 const RSA_OPTIONS = {

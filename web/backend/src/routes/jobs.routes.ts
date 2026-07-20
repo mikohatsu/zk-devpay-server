@@ -39,6 +39,7 @@ const createSchema = z.object({
   budgetUsdc: z.coerce.number().positive().max(1_000_000).optional(),
   tokenRateUsdcPer1k: z.coerce.number().nonnegative().max(1_000).optional().default(0),
   tokenBudgetUsdc: z.coerce.number().nonnegative().max(1_000_000).optional().default(0),
+  /** If true, developer must use basic/deep; maps to core allowEmptyLogs=false. */
   requireMetering: z
     .union([z.boolean(), z.enum(['true', 'false', '1', '0'])])
     .optional()

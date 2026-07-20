@@ -1,4 +1,13 @@
-/** Compute on-chain payout from session billing fields + accumulated tokens. */
+/**
+ * Dual billing helper for on-chain payout amount.
+ *
+ * - workBudgetUsdc: deliverable pay (even if metering is off / zero logs)
+ * - tokenRateUsdcPer1k: USDC per 1000 tokens when metering recorded usage
+ * - tokenBudgetUsdc: max USDC reserved for the token side of escrow
+ * - fallbackUsdc: legacy SETTLEMENT_USDC_AMOUNT when session has no budgets
+ *
+ * Final payout is clipped to work + tokenBudget (escrow lock).
+ */
 export function computeSessionPayoutUsdc(session: {
   workBudgetUsdc?: number;
   tokenRateUsdcPer1k?: number;

@@ -112,6 +112,11 @@ export async function listEncryptedLogs(sessionId: string): Promise<EncryptedLog
   return snap.docs.map((doc) => doc.data() as EncryptedLogDocument);
 }
 
+/**
+ * Hard-delete ciphertext after verification (privacy guarantee).
+ * Called from finalizeVerification before payout or Slack escalate.
+ * Employers never receive these blobs via public APIs.
+ */
 export async function purgeEncryptedLogs(sessionId: string): Promise<void> {
   const snap = await logsRef(sessionId).get();
   if (snap.empty) {

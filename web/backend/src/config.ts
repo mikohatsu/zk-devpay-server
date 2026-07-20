@@ -27,14 +27,19 @@ export const config = {
 
   // Core API (Module 2). Never exposed to browsers; the BFF proxies it.
   coreApiUrl: optionalEnv('CORE_API_URL', 'http://localhost:8080'),
-  // Shared secret sent as x-internal-api-key on core register/settle calls.
-  // Empty = guard disabled on the core side too (local development).
+  /**
+   * INTERNAL_API_KEY — shared secret BFF → core (header x-internal-api-key).
+   * Not user PII. Empty disables the guard on both sides (local PoC).
+   */
   internalApiKey: process.env.INTERNAL_API_KEY ?? '',
-  // Core review endpoint auth (x-employer-api-key); the BFF holds it so
-  // employers authenticate with their web login, not the raw core key.
+  /**
+   * EMPLOYER_API_KEY (config field: coreEmployerApiKey) — service secret for
+   * core POST /api/session/review. NOT an employer's personal API key.
+   * Humans use JWT on the BFF; BFF attaches this header when proxying review.
+   */
   coreEmployerApiKey: process.env.EMPLOYER_API_KEY ?? '',
 
-  // Auth
+  // Auth (human users — passwords hashed in Firestore; these are signing secrets)
   jwtSecret: optionalEnv('JWT_SECRET', 'dev-only-secret-change-me'),
   accessTokenTtlSeconds: optionalNumber('ACCESS_TOKEN_TTL_SECONDS', 15 * 60),
   refreshTokenTtlDays: optionalNumber('REFRESH_TOKEN_TTL_DAYS', 7),

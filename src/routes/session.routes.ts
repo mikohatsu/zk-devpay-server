@@ -15,9 +15,13 @@ const registerSchema = z.object({
   developerWallet: z.string().min(32),
   projectId: z.string().min(1),
   issueId: z.number().int().positive(),
+  /** Deliverable pay — payable even with zero AI logs. */
   workBudgetUsdc: z.number().nonnegative().optional(),
+  /** USDC per 1_000 tokens when metering recorded usage. */
   tokenRateUsdcPer1k: z.number().nonnegative().optional(),
+  /** Escrow cap for the token component. */
   tokenBudgetUsdc: z.number().nonnegative().optional(),
+  /** true = settle without encrypted logs (work-only / metering off). */
   allowEmptyLogs: z.boolean().optional(),
 });
 
