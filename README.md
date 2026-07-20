@@ -11,8 +11,8 @@ This repository contains Module 2 (Verification and Settlement Cloud) of the zk-
 | Repository | Role |
 |------------|------|
 | **zk-devpay-server** (this repo) | Session management, encryption, GitHub diff fetch, settlement orchestration, Slack alerts |
-| **[zk-devpay-verifier](../zk-devpay-verifier)** | Gemini AI alignment scoring — Cloud Run service (V1) or one-shot TEE workload (V2) |
-| **[zk-devpay-client](../zk-devpay-client)** | Local PyQt encryption bridge (LiteLLM :4000) |
+| **[zk-devpay-verifier](https://github.com/mikohatsu/zk-devpay-verifier)** | Gemini AI alignment scoring — Cloud Run service (V1) or one-shot TEE workload (V2) |
+| **[zk-devpay-client](https://github.com/mikohatsu/zk-devpay-client)** | Local PyQt bridge (status sync + optional Basic metering gateway) |
 | **web/** (this repo) | Marketplace React SPA + BFF — see [web/README.md](web/README.md) |
 
 ---
@@ -250,29 +250,128 @@ SHA-256 hash is stored). Not used in V1.
 
 ---
 
-## Local development
+## Local development (full stack)
 
-Requires Node.js 20+, the gcloud CLI, and Java 21+ (for the Firestore emulator).
+Clone the three repos as siblings (names matter for the relative notes below):
 
-```bash
-# Terminal 1: Firestore emulator
-gcloud emulators firestore start --host-port=127.0.0.1:8686
-
-# Terminal 2: server (.env is loaded automatically via dotenv)
-cp .env.example .env
-# In .env set:
-#   FIRESTORE_EMULATOR_HOST=127.0.0.1:8686
-#   GCP_PROJECT_ID=zk-devpay-local
-#   LOCAL_SECRETS_DIR=./.local-secrets   # replaces Secret Manager locally
-npm install
-npm run dev
+```text
+devpay/
+  zk-devpay-server/     # this repo — core :8080 + web BFF :8081 + SPA :5173
+  zk-devpay-verifier/   # AI verifier :8090
+  zk-devpay-client/     # desktop bridge (optional)
 ```
 
-For the full pipeline, also run [zk-devpay-verifier](../zk-devpay-verifier) on
-port 8090 (`VERIFIER_SERVICE_URL=http://localhost:8090`) and provide
-`GITHUB_TOKEN` / `GEMINI_API_KEY` / an employer Solana devnet keypair.
+**Prerequisites:** Node.js 20+, Python 3.9+ (client only), gcloud CLI, Java 21+ (Firestore emulator).
 
-Smoke test (health → register → encrypt → log → status → settle):
+### Port map
+
+| Service | Port | Repo |
+|---------|------|------|
+| Firestore emulator | `8686` | (gcloud) |
+| Core API | `8080` | zk-devpay-server |
+| Web BFF | `8081` | zk-devpay-server / `web/backend` |
+| Web SPA (Vite) | `5173` | zk-devpay-server / `web/frontend` |
+| Verifier (V1 HTTP) | `8090` | zk-devpay-verifier |
+| Client gateway (Basic) | `4001` (or `GATEWAY_PORT`) | zk-devpay-client |
+
+### 1) Firestore emulator
+
+```bash
+gcloud emulators firestore start --host-port=127.0.0.1:8686
+```
+
+### 2) Core API (`zk-devpay-server`)
+
+```bash
+cd zk-devpay-server
+cp .env.example .env
+```
+
+Minimum `.env` for local PoC:
+
+```env
+PORT=8080
+GCP_PROJECT_ID=zk-devpay-local
+FIRESTORE_EMULATOR_HOST=127.0.0.1:8686
+LOCAL_SECRETS_DIR=./.local-secrets
+VERIFIER_MODE=http
+VERIFIER_SERVICE_URL=http://localhost:8090
+EMPLOYER_API_KEY=local-dev-key
+# Optional for real settle: GITHUB_TOKEN, Solana wallet secret, Slack
+```
+
+```bash
+npm install
+npm run dev
+# health: http://localhost:8080/health
+```
+
+If `tsx`/`node_modules` acts up: `npm run build && node dist/index.js`.
+
+### 3) Verifier (`zk-devpay-verifier`)
+
+```bash
+cd zk-devpay-verifier
+cp .env.example .env
+# set GEMINI_API_KEY=...
+npm install
+npm run dev
+# health: http://localhost:8090/health
+```
+
+Skip this terminal if you only need auth/jobs/escrow UI (no settle AI score).
+
+### 4) Web BFF + SPA (`zk-devpay-server/web`)
+
+```bash
+cd zk-devpay-server/web/backend
+cp .env.example .env
+# CORE_API_URL=http://localhost:8080
+# EMPLOYER_API_KEY=local-dev-key   # match core
+# PAYMENTS_MOCK=true
+# FIRESTORE_EMULATOR_HOST=127.0.0.1:8686
+npm install
+npm run dev
+# health: http://localhost:8081/health
+```
+
+```bash
+cd zk-devpay-server/web/frontend
+npm install
+npm run dev
+# UI: http://localhost:5173  (/api proxied to :8081)
+```
+
+### 5) Desktop client (optional — job status / Basic metering)
+
+```bash
+cd zk-devpay-client
+# .env — service URLs only, no provider API keys:
+# WEB_BFF_URL=http://localhost:8081
+# CORE_API_URL=http://localhost:8080
+# GATEWAY_PORT=4001
+python -m venv venv
+# Windows: venv\Scripts\activate
+pip install litellm cryptography requests PyQt6 uvicorn fastapi
+python app_ui.py
+```
+
+Web **My Page** → device code → Link → metering **Off** (status only) or **Basic** (token tests via OpenAI-compatible calls to `http://127.0.0.1:4001/v1`).
+
+### Quick demo (marketplace, no AI settle)
+
+With emulator + core + BFF + SPA up:
+
+1. Employer: sign up → Post job (work budget) → Escrow → **Confirm without chain**.
+2. Developer: sign up + wallet → Accept → Start work → Submit (git URL / files).
+3. Device-link the client for live status / optional Basic token heartbeats.
+
+```bash
+# from zk-devpay-server root
+node scripts/web-e2e.mjs
+```
+
+Core-only smoke (register → log → settle; needs verifier + GitHub for full settle):
 
 ```bash
 npm run build
@@ -285,7 +384,7 @@ Unit tests:
 npm test
 ```
 
-See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for GCP Cloud Run deployment.
+See [web/README.md](web/README.md), [docs/LOCAL_METERING_DESIGN.md](docs/LOCAL_METERING_DESIGN.md), and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ---
 
