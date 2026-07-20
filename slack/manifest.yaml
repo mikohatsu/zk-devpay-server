@@ -1,0 +1,20 @@
+display_information:
+  name: zk-DevPay Employer Alerts
+  description: Notifies employers when AI verification fails and manual review is required.
+  background_color: "#1a1a2e"
+
+features:
+  bot_user:
+    display_name: zk-DevPay Alerts
+    always_online: false
+
+oauth_config:
+  scopes:
+    bot:
+      - chat:write
+      - chat:write.public
+
+settings:
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false

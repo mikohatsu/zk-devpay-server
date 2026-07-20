@@ -2,54 +2,89 @@
 
 AI-powered privacy-preserving verification and automated settlement gateway.
 
-This repository contains Module 2 (Verification and Settlement Cloud) of the zk-DevPay system. It serves as a secure, GCP-native backend that manages developer sessions, automates RSA key vending for end-to-end encryption (E2EE), decrypts and evaluates developer prompts using the Google Gemini API to verify contract-alignment, and orchestrates automated Web3 settlement or manual employer escalation.
+This repository contains Module 2 (Verification and Settlement Cloud) of the zk-DevPay system. It is a GCP-native backend that manages developer sessions, automates RSA key vending for end-to-end encryption (E2EE), decrypts developer prompts in volatile memory at settlement time, delegates AI alignment checks to the external [zk-devpay-verifier](../zk-devpay-verifier) service, and orchestrates automated Solana Devnet USDC settlement or manual employer escalation via Slack.
+
+---
+
+## Related repositories
+
+| Repository | Role |
+|------------|------|
+| **zk-devpay-server** (this repo) | Session management, encryption, GitHub diff fetch, settlement orchestration, Slack alerts |
+| **[zk-devpay-verifier](../zk-devpay-verifier)** | Gemini AI alignment scoring — Cloud Run service (V1) or one-shot TEE workload (V2) |
+
+---
+
+## Verifier modes (V1 / V2 switch)
+
+The AI verifier can run in two modes, switched purely by the `VERIFIER_MODE`
+environment variable — no code changes:
+
+| | V1 `VERIFIER_MODE=http` | V2 `VERIFIER_MODE=tee` |
+|---|---|---|
+| Verifier runtime | zk-devpay-verifier on Cloud Run | One-shot **Confidential Space VM** (AMD SEV TEE) per settle request |
+| Prompt decryption | Server memory | **Inside the TEE only** — the server never sees plaintext |
+| `POST /api/session/settle` | Synchronous final result | Returns `processing`; poll `GET /api/session/:sessionId` |
+| VM lifecycle | Always-on service | Boot → verify → result callback → VM deleted |
+
+Key switch points in code (all documented with `V1`/`V2` comments):
+
+- `src/config.ts` — `VERIFIER_MODE` and `TEE_*` variables
+- `src/services/verifier.service.ts` — dispatcher (the single branch point)
+- `src/services/verifier.http.ts` — V1 backend
+- `src/services/verifier.tee.ts` — V2 backend (Confidential VM create/delete)
+- `src/routes/internal.routes.ts` — V2 job pull + result callback endpoints
+- `zk-devpay-verifier` `RUN_MODE=server|job` — same image serves both modes
+
+See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the V2 setup and the
+attestation-based hardening plan (Workload Identity Pool pinning the verifier
+image digest so session keys are released only to a genuine TEE).
 
 ---
 
 ## Architecture Blueprint
+
+The diagram below shows the V1 (`VERIFIER_MODE=http`) flow. In V2 the
+"Retrieve private key / Decrypt" steps move inside the Confidential Space
+TEE and the settle response becomes asynchronous (see the table above).
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor Developer as Developer (Client)
     participant Server as zk-DevPay Cloud Server
+    participant Verifier as zk-devpay-verifier
     participant SecretMgr as Cloud Secret Manager
     participant DB as Firestore Database
-    participant LLM as Gemini API (Validator)
     participant GitHub as GitHub Repository
+    participant Slack as Slack (Employer)
     actor Employer as Employer
 
-    %% Phase 1: Session Initialization & Key Vending
-    Developer->>Server: POST /api/session/register (Wallet & Project ID)
-    Active Server->>SecretMgr: Generate & Store RSA Key Pair
-    SecretMgr-->>Server: Return RSA Public Key
-    Server->>DB: Save Session State & Public Key Metadata
-    Server-->>Developer: Return Session ID & RSA Public Key
+    Developer->>Server: POST /api/session/register
+    Server->>Server: Generate RSA-2048 key pair
+    Server->>SecretMgr: Store private key
+    Server->>DB: Save session and public key metadata
+    Server-->>Developer: Session ID and RSA public key
 
-    %% Phase 2: Secure Real-Time Tracking
-    Note over Developer: Intercepts Gemini API Calls Local (Port 4000)
-    Note over Developer: Encrypts Prompt Payloads with RSA Public Key
-    Developer->>Server: POST /api/session/log (Encrypted Prompt, Token Count)
-    Server->>DB: Store Encrypted Log for Active Session
+    Developer->>Server: POST /api/session/log (encrypted prompt)
+    Server->>DB: Store encrypted log
 
-    %% Phase 3: AI-Driven Verification & Automated Settlement
-    Developer->>Server: POST /api/session/settle (Request Payout)
-    Active Server->>SecretMgr: Retrieve Private Key for Session ID
-    Server->>Server: Decrypt Prompt Logs in Secure Memory
-    Server->>GitHub: Fetch Commits, Issues & Diff Output
-    Server->>LLM: Analyze Decrypted Prompts vs. Github Diff & Work Hours
-    LLM-->>Server: Return Verification Score & Anomaly Report
-    Server->>Server: Purge Decrypted Prompts from Memory & DB (Erase Logs)
+    Developer->>Server: POST /api/session/settle
+    Server->>SecretMgr: Retrieve session private key
+    Server->>Server: Decrypt prompts in memory only
+    Server->>GitHub: Fetch issue-linked diff
+    Server->>Verifier: POST /api/verify
+    Verifier-->>Server: Verification score and audit result
+    Server->>DB: Purge encrypted logs
 
-    alt Verification Passed (High Alignment / No Anomaly)
-        Server->>Server: Trigger Automated Web3 Settlement (USDC Transfer)
-        Server-->>Developer: Return Payment Settlement Status
-    else Verification Failed (Low Alignment / Anomaly Detected)
-        Server->>DB: Flag Session with Pending Review
-        Server->>Employer: Alert Employer of Anomaly (Staging Feedback Triggered)
-        Employer->>GitHub: Visually Inspect Code Diff
-        Employer->>Server: Manual Override / Force Approval or Reject
-        Server-->>Developer: Return Settlement Result (Approved/Rejected)
+    alt Verification passed
+        Server->>Server: Solana Devnet USDC transfer
+        Server-->>Developer: settled + transaction signature
+    else Verification failed
+        Server->>DB: pending_manual_review
+        Server->>Slack: Alert employer
+        Employer->>Server: POST /api/session/review
+        Server-->>Developer: Approved or rejected
     end
 ```
 
@@ -57,22 +92,24 @@ sequenceDiagram
 
 ## Core Features
 
-* **Automated Key Vending and Management:** Generates unique RSA-2048 key pairs dynamically per development session or project contract. Public keys are vended to the desktop client dashboard on session start, while private keys are secured inside Google Cloud Secret Manager.
-* **Privacy-Preserving Decryption and Purging:** Decryption of sensitive developer prompt logs occurs strictly within volatile server memory during the validation process. Following verification and Web3 payout, all logs are permanently purged from database tables and storage.
-* **Dual-Validation Engine (Gemini AI & Git Diff Alignment):** Combines LLM prompt analysis with GitHub commit history, code diffs, and developer work duration to verify that accumulated tokens were genuinely consumed on the employer's tasks.
-* **Hybrid Settlement Workflow:** Automates micro-payments for standard contributions that show clean alignment. If anomalies are flagged (e.g., mismatch between token count, task description, and actual code output), the system suspends auto-payment and escalates to the employer with detailed visual metrics.
-* **Custom Environment and Staging Support:** Engineered to support flexible staging, visual metrics dashboards, and sandbox testing networks for employers and developers.
+* **Automated Key Vending:** RSA-2048 key pairs per session. Public keys are returned to the client; private keys live in Secret Manager.
+* **Privacy-Preserving Decryption and Purging:** Prompts are decrypted only in memory during settlement, then logs are permanently deleted.
+* **Dual-Validation Engine:** GitHub diff context plus external Gemini verification via `zk-devpay-verifier`.
+* **Hybrid Settlement:** Auto-pays on high alignment scores (threshold: `VERIFICATION_PASS_THRESHOLD`, default 80, and `auditResult=clean`); otherwise escalates to manual review.
+* **Employer Slack Alerts:** Failed verification triggers a Slack message (best effort — a Slack outage never blocks the pipeline). See [slack/README.md](slack/README.md).
+* **Structured Observability:** Every pipeline stage emits a JSON log (`event`, `sessionId`, `severity`) parseable by Cloud Logging — e.g. `settle.started`, `settle.verified`, `payout.confirmed`, `tee.job_timed_out`. Wallet addresses are masked; prompt plaintext is never logged.
+* **Stale Job Sweeper (V2):** TEE jobs with no callback within `TEE_JOB_TIMEOUT_MINUTES` (default 15) are failed and their sessions reverted to `active` automatically.
 
 ---
 
-## Tech Stack and GCP Infrastructure
+## Tech Stack
 
-The verification server is built as a cloud-native platform utilizing the Google Cloud Platform infrastructure:
-
-* **Cloud Run:** Serverless container execution hosting the core Node.js/TypeScript Express APIs, managing incoming logs and running prompt analysis pipelines.
-* **Cloud Secret Manager:** Secure, hardware-backed storage for RSA private keys, private wallets, and GitHub access tokens.
-* **Firebase Firestore:** Low-latency NoSQL database hosting session statuses, token aggregations, public keys, and contract metadata.
-* **Google Gemini API:** Utilized server-side to conduct objective code alignment audits, cross-referencing decrypted developer inputs against target GitHub repository states.
+* **Cloud Run** — Node.js/TypeScript Express API
+* **Cloud Secret Manager** — RSA private keys, employer wallet, tokens
+* **Firestore** — Sessions and encrypted logs
+* **zk-devpay-verifier** — Gemini alignment scoring (separate Cloud Run service)
+* **Solana Devnet** — USDC micro-payments
+* **Slack** — Employer anomaly notifications
 
 ---
 
@@ -83,20 +120,19 @@ The verification server is built as a cloud-native platform utilizing the Google
 ```http
 POST /api/session/register
 ```
-* **Description:** Initiates a new development session, provisions a dynamic RSA key pair, and returns the public key.
-* **Request Payload:**
+
 ```json
 {
   "developerWallet": "YourSolanaDevnetWalletAddress",
-  "projectId": "target-github-repo-id",
+  "projectId": "owner/repo",
   "issueId": 104
 }
 ```
-* **Response Payload:**
+
 ```json
 {
   "sessionId": "sess_8f29d10eab83120c",
-  "rsaPublicKey": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0...",
+  "rsaPublicKey": "-----BEGIN PUBLIC KEY-----\n...",
   "status": "active"
 }
 ```
@@ -106,8 +142,7 @@ POST /api/session/register
 ```http
 POST /api/session/log
 ```
-* **Description:** Receives encrypted prompt packets and tracks accumulated token metrics in real time.
-* **Request Payload:**
+
 ```json
 {
   "sessionId": "sess_8f29d10eab83120c",
@@ -120,7 +155,7 @@ POST /api/session/log
   "timestamp": "2026-07-20T03:03:25Z"
 }
 ```
-* **Response Payload:**
+
 ```json
 {
   "status": "logged",
@@ -128,29 +163,30 @@ POST /api/session/log
 }
 ```
 
+The `encryptedPrompt` format is hybrid encryption produced with the vended
+public key: `RSA-OAEP(SHA-256)`-wrapped AES-256-GCM key + IV + auth tag +
+ciphertext, base64-encoded. The server never decrypts it at log time.
+
 ### 3. Settlement and Verification
 
 ```http
 POST /api/session/settle
 ```
-* **Description:** Initiates secure decryption, fetches current GitHub branch metrics, queries Gemini for task-matching validation, purges raw prompt states, and triggers payouts.
-* **Request Payload:**
-```json
-{
-  "sessionId": "sess_8f29d10eab83120c"
-}
-```
-* **Response Payload (Auto-Payment Approval):**
+
+**Auto-payment approval:**
+
 ```json
 {
   "sessionId": "sess_8f29d10eab83120c",
   "status": "settled",
   "verificationScore": 96,
   "auditResult": "clean",
-  "transactionHash": "0xBlockchainTxHashResult"
+  "transactionHash": "SolanaDevnetTxSignatureBase58"
 }
 ```
-* **Response Payload (Escalation / Anomaly Flagged):**
+
+**Escalation / anomaly flagged (Slack alert sent):**
+
 ```json
 {
   "sessionId": "sess_8f29d10eab83120c",
@@ -161,10 +197,101 @@ POST /api/session/settle
 }
 ```
 
+**V2 (`VERIFIER_MODE=tee`) only — asynchronous response:**
+
+```json
+{
+  "sessionId": "sess_8f29d10eab83120c",
+  "status": "processing",
+  "verifierMode": "tee",
+  "jobId": "job_1a2b3c4d5e6f7a8b",
+  "message": "Verification is running inside a Confidential Space TEE. Poll GET /api/session/:sessionId for the result."
+}
+```
+
+### 4. Session Status (Polling)
+
+```http
+GET /api/session/:sessionId
+```
+
+Returns `status`, `accumulatedTokens`, and (once resolved) `verificationScore`,
+`auditResult`, `transactionHash`, `reason`. Required in V2 where settle
+returns immediately; useful for dashboards in V1.
+
+### 5. Manual Review (Employer)
+
+```http
+POST /api/session/review
+x-employer-api-key: <EMPLOYER_API_KEY>
+```
+
+```json
+{
+  "sessionId": "sess_8f29d10eab83120c",
+  "action": "approve"
+}
+```
+
+### 6. Health Check
+
+```http
+GET /health
+```
+
+### Internal endpoints (V2 / TEE only)
+
+`GET /api/internal/jobs/:jobId`, `POST /api/internal/jobs/:jobId/result`,
+`POST /api/internal/jobs/:jobId/fail` — consumed exclusively by the TEE
+workload, authenticated with a one-time `x-job-token` header (only its
+SHA-256 hash is stored). Not used in V1.
+
+---
+
+## Local development
+
+Requires Node.js 20+, the gcloud CLI, and Java 21+ (for the Firestore emulator).
+
+```bash
+# Terminal 1: Firestore emulator
+gcloud emulators firestore start --host-port=127.0.0.1:8686
+
+# Terminal 2: server (.env is loaded automatically via dotenv)
+cp .env.example .env
+# In .env set:
+#   FIRESTORE_EMULATOR_HOST=127.0.0.1:8686
+#   GCP_PROJECT_ID=zk-devpay-local
+#   LOCAL_SECRETS_DIR=./.local-secrets   # replaces Secret Manager locally
+npm install
+npm run dev
+```
+
+For the full pipeline, also run [zk-devpay-verifier](../zk-devpay-verifier) on
+port 8090 (`VERIFIER_SERVICE_URL=http://localhost:8090`) and provide
+`GITHUB_TOKEN` / `GEMINI_API_KEY` / an employer Solana devnet keypair.
+
+Smoke test (health → register → encrypt → log → status → settle):
+
+```bash
+npm run build
+node scripts/local-e2e.mjs
+```
+
+Unit tests:
+
+```bash
+npm test
+```
+
+See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for GCP Cloud Run deployment.
+
 ---
 
 ## Security and Privacy Guarantees
 
-* **Zero-Knowledge Employer Oversight:** The employer can never access the developer's raw prompt inputs, preventing the leakage of private workflows, custom developer prompts, or credentials.
-* **Memory-Only Decryption:** Private keys from Secret Manager only reside in Cloud Run temporary container memory during the `/api/session/settle` pipeline, ensuring no decrypted states are stored on durable disks.
-* **Instant Post-Settlement Purge:** All logged prompt fields are set to null or completely deleted as soon as the verification phase resolves, keeping database overhead light and maximizing developer privacy.
+* **Zero-Knowledge Employer Oversight:** Employers see scores and diffs, never raw prompts.
+* **Memory-Only Decryption:** Plaintext exists only during the settle pipeline — in server memory (V1) or exclusively inside the Confidential Space enclave (V2).
+* **Instant Post-Settlement Purge:** Encrypted logs are deleted the moment verification resolves, pass or fail. V2 job snapshots are purged on completion as well.
+* **No Sensitive Data in Logs:** Structured logs carry counts, lengths, and scores only; wallets are masked (`BQWW...yKk1`), and free-form error text is truncated before persisting.
+* **Double-Payment Guard:** If the status write fails after an on-chain transfer, the session is not reverted (retry-safe) and a `CRITICAL` log carries the transaction signature for reconciliation.
+* **V2 Hardening Path:** Attestation-gated key release (Workload Identity Pool pinned to the verifier image digest) is documented in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — with it, even the server operator cannot decrypt prompts.

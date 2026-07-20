@@ -1,0 +1,86 @@
+import {
+  Connection,
+  Keypair,
+  PublicKey,
+  Transaction,
+  sendAndConfirmTransaction,
+} from '@solana/web3.js';
+import {
+  createAssociatedTokenAccountInstruction,
+  createTransferInstruction,
+  getAssociatedTokenAddressSync,
+  getAccount,
+} from '@solana/spl-token';
+import { config, assertSolanaConfig } from '../config';
+import { getEmployerWalletSecret } from './secretManager.service';
+import { errorFields, logger, maskWallet } from '../utils/logger';
+
+const USDC_DECIMALS = 6;
+
+export async function transferUsdcToDeveloper(developerWallet: string): Promise<string> {
+  assertSolanaConfig();
+
+  const connection = new Connection(config.solanaRpcUrl, 'confirmed');
+  const employerSecret = await getEmployerWalletSecret();
+  const employerKeypair = Keypair.fromSecretKey(Uint8Array.from(employerSecret));
+
+  const mint = new PublicKey(config.usdcMintDevnet);
+  const developerPubkey = new PublicKey(developerWallet);
+
+  const employerAta = getAssociatedTokenAddressSync(mint, employerKeypair.publicKey);
+  const developerAta = getAssociatedTokenAddressSync(mint, developerPubkey);
+
+  const amount = BigInt(Math.round(config.settlementUsdcAmount * 10 ** USDC_DECIMALS));
+
+  const transaction = new Transaction();
+
+  let createdAta = false;
+  try {
+    await getAccount(connection, developerAta);
+  } catch {
+    createdAta = true;
+    transaction.add(
+      createAssociatedTokenAccountInstruction(
+        employerKeypair.publicKey,
+        developerAta,
+        developerPubkey,
+        mint
+      )
+    );
+  }
+
+  transaction.add(
+    createTransferInstruction(employerAta, developerAta, employerKeypair.publicKey, amount)
+  );
+
+  // Audit log BEFORE money moves so a crash mid-transfer is still traceable.
+  logger.info('payout.started', {
+    recipient: maskWallet(developerWallet),
+    amountUsdc: config.settlementUsdcAmount,
+    createdAta,
+  });
+
+  try {
+    const signature = await sendAndConfirmTransaction(connection, transaction, [
+      employerKeypair,
+    ]);
+
+    // The single most important audit record in the pipeline: the on-chain
+    // signature is logged immediately after confirmation, independent of any
+    // later Firestore write succeeding.
+    logger.info('payout.confirmed', {
+      recipient: maskWallet(developerWallet),
+      amountUsdc: config.settlementUsdcAmount,
+      signature,
+    });
+
+    return signature;
+  } catch (error) {
+    logger.error('payout.failed', {
+      recipient: maskWallet(developerWallet),
+      amountUsdc: config.settlementUsdcAmount,
+      ...errorFields(error),
+    });
+    throw error;
+  }
+}
